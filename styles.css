@@ -181,3 +181,14 @@ body[data-phase="climb"] .screen .field{display:none;}
 .mini-layer canvas{display:block;width:100%;height:100%;image-rendering:pixelated;}
 @media(max-width:430px){.home h1{font-size:36px;}.banner{padding:16px 8px 12px;}.book{height:120px;min-height:120px;max-height:120px;}}
 @media(prefers-reduced-motion:reduce){.snow,.flakes{display:none;}}
+.prof-box{position:fixed;left:8px;top:8px;z-index:95;width:236px;padding:7px 8px;background:rgba(16,12,10,.9);color:#f7f1e4;font:11px/1.35 "Courier New",monospace;box-shadow:inset 0 0 0 2px #f0c14a,0 4px 0 #100c0a;pointer-events:auto;touch-action:none;}
+.prof-box.folded{width:auto;padding:4px 7px;}
+.prof-box.folded .prof-body{display:none;}
+.prof-head{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#ffe7a3;font-weight:700;cursor:move;}
+.prof-btns{display:flex;gap:4px;}
+.prof-btns button{border:0;padding:2px 6px;background:#3a2a24;color:#ffe7a3;font:11px "Courier New",monospace;box-shadow:0 2px 0 #1a120e;}
+.prof-btns button.dl{background:#1f7a45;color:#f3fff6;}
+.prof-body{margin-top:6px;display:grid;gap:2px;}
+.prof-body b{color:#ffe7a3;}
+.prof-body .warn{color:#ff7a7a;}
+.prof-log{margin-top:4px;max-height:74px;overflow:auto;padding:3px 4px;background:#0c1018;color:#d7ecf8;font-size:10px;line-height:1.25;}

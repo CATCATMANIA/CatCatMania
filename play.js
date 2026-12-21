@@ -18,6 +18,286 @@ function playSite(root, site) {
   site.layout = splitLayoutSpace(site.layout);
   site.layoutDefault = splitLayoutSpace(site.layoutDefault);
   var view = root.ownerDocument.defaultView || window;
+  var prof = {
+    log: function () {},
+    mark: function () { return 0; },
+    end: function () {},
+    frame: function () {},
+    mount: function () {}
+  };
+  if (site.profiler === true) {
+    var bootAt = (view.performance && view.performance.now) ? view.performance.now() : Date.now();
+    var nowMs = function () {
+      return (view.performance && view.performance.now) ? view.performance.now() : Date.now();
+    };
+    var emptyFn = function () { return { calls: 0, totalMs: 0, maxMs: 0, lastMs: 0 }; };
+    var fnStats = {
+      skyTick: emptyFn(),
+      snowFrame: emptyFn(),
+      homeFrame: emptyFn(),
+      fieldFrame: emptyFn(),
+      yardTick: emptyFn(),
+      climbTick: emptyFn(),
+      miniStep: emptyFn()
+    };
+    var events = [];
+    var fps = 60;
+    var fpsSum = 0;
+    var fpsCount = 0;
+    var fpsMin = 999;
+    var maxFrameMs = 0;
+    var freeze20 = 0;
+    var freeze50 = 0;
+    var lastFrameAt = 0;
+    var domStart = root.ownerDocument.getElementsByTagName('*').length;
+    var domPeak = domStart;
+    var profBox = null;
+    var profFolded = false;
+    var stamp = function () {
+      return '+' + ((nowMs() - bootAt) / 1000).toFixed(2) + 'с';
+    };
+    var heaviestFn = function () {
+      var best = '—';
+      var bestMs = -1;
+      Object.keys(fnStats).forEach(function (name) {
+        if (fnStats[name].lastMs > bestMs) {
+          bestMs = fnStats[name].lastMs;
+          best = name;
+        }
+      });
+      if (bestMs < 0) return '—';
+      return best + ' ' + bestMs.toFixed(1) + 'мс';
+    };
+    var countDom = function () {
+      var n = root.ownerDocument.getElementsByTagName('*').length;
+      if (n > domPeak) domPeak = n;
+      return n;
+    };
+    var memText = function () {
+      var mem = view.performance && view.performance.memory;
+      if (mem && mem.usedJSHeapSize) return (mem.usedJSHeapSize / 1048576).toFixed(1) + ' MB';
+      return 'н/д (Safari/iOS)';
+    };
+    var avgFps = function () {
+      if (!fpsCount) return Math.round(fps);
+      return Math.round(fpsSum / fpsCount);
+    };
+    var resetProf = function () {
+      bootAt = nowMs();
+      fps = 60;
+      fpsSum = 0;
+      fpsCount = 0;
+      fpsMin = 999;
+      maxFrameMs = 0;
+      freeze20 = 0;
+      freeze50 = 0;
+      lastFrameAt = 0;
+      events = [];
+      Object.keys(fnStats).forEach(function (name) { fnStats[name] = emptyFn(); });
+      domPeak = countDom();
+      prof.log('Сброс счётчиков');
+    };
+    var buildReport = function () {
+      var lines = [];
+      var nav = view.navigator || {};
+      var scr = view.screen || {};
+      lines.push('Котость — Отчёт профайлера');
+      lines.push('Дата: ' + new Date().toString());
+      lines.push('UserAgent: ' + (nav.userAgent || ''));
+      lines.push('Platform: ' + (nav.platform || ''));
+      lines.push('Окно: ' + (view.innerWidth || 0) + '×' + (view.innerHeight || 0));
+      lines.push('Экран: ' + (scr.width || 0) + '×' + (scr.height || 0));
+      lines.push('DPR: ' + (view.devicePixelRatio || 1));
+      lines.push('FPS средний: ' + avgFps());
+      lines.push('FPS мин: ' + (fpsMin === 999 ? '—' : Math.round(fpsMin)));
+      lines.push('Фриз макс: ' + maxFrameMs.toFixed(1) + ' мс');
+      lines.push('Кадры >20 мс: ' + freeze20);
+      lines.push('Кадры >50 мс: ' + freeze50);
+      lines.push('Память JS: ' + memText());
+      lines.push('DOM: ' + countDom() + ' (старт: ' + domStart + ', пик: ' + domPeak + ')');
+      lines.push('');
+      lines.push('Время функций:');
+      ['skyTick', 'snowFrame', 'homeFrame', 'fieldFrame', 'yardTick', 'climbTick', 'miniStep'].forEach(function (name) {
+        var row = fnStats[name];
+        var avg = row.calls ? (row.totalMs / row.calls) : 0;
+        lines.push(name + ': вызовов ' + row.calls + ', сумма ' + row.totalMs.toFixed(1) + ' мс, среднее ' + avg.toFixed(2) + ' мс, макс ' + row.maxMs.toFixed(1) + ' мс');
+      });
+      lines.push('');
+      lines.push('Лог действий и ошибок:');
+      if (!events.length) lines.push('(пусто)');
+      events.forEach(function (row) { lines.push(row); });
+      return lines.join('\n');
+    };
+    var saveReport = function () {
+      var text = buildReport();
+      var name = 'kotost-profiler-report.txt';
+      var blob = null;
+      var url = '';
+      try { blob = new Blob([text], { type: 'text/plain;charset=utf-8' }); } catch (err) { blob = null; }
+      try { if (blob) url = URL.createObjectURL(blob); } catch (err2) { url = ''; }
+      var ua = String((view.navigator && view.navigator.userAgent) || '');
+      var ios = /iPad|iPhone|iPod/.test(ua) || ((view.navigator && view.navigator.platform) === 'MacIntel' && (view.navigator.maxTouchPoints || 0) > 1);
+      if (!ios && url) {
+        var a = view.document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.style.display = 'none';
+        view.document.body.appendChild(a);
+        a.click();
+        view.setTimeout(function () {
+          try { URL.revokeObjectURL(url); } catch (e2) {}
+          if (a.parentNode) a.parentNode.removeChild(a);
+        }, 1500);
+        prof.log('Скачан отчёт .txt');
+        return;
+      }
+      var opened = null;
+      try { opened = view.open('', '_blank'); } catch (e3) { opened = null; }
+      if (opened) {
+        opened.document.open();
+        opened.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Отчёт профайлера</title></head><body style="margin:12px;background:#111;color:#eee;font:13px/1.4 monospace;white-space:pre-wrap;">'
+          + String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+          + '</body></html>');
+        opened.document.close();
+        prof.log('Отчёт открыт во вкладке');
+        return;
+      }
+      view.location.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(text);
+    };
+    var paintProf = function () {
+      if (!profBox) return;
+      var fpsNow = avgFps();
+      var minShow = fpsMin === 999 ? fpsNow : Math.round(fpsMin);
+      var title = profBox.querySelector('.prof-title');
+      if (profFolded) {
+        if (title) title.textContent = fpsNow + ' FPS · ⬇ .txt';
+      } else if (title) {
+        title.textContent = 'Профайлер';
+      }
+      var fpsEl = profBox.querySelector('.prof-fps');
+      var freezeEl = profBox.querySelector('.prof-freeze');
+      var domEl = profBox.querySelector('.prof-dom');
+      var memEl = profBox.querySelector('.prof-mem');
+      var scrEl = profBox.querySelector('.prof-scr');
+      var logEl = profBox.querySelector('.prof-log');
+      var domNow = countDom();
+      if (fpsEl) fpsEl.innerHTML = '<b>FPS:</b> ' + fpsNow + ' (мин: ' + minShow + ')';
+      if (freezeEl) {
+        freezeEl.innerHTML = '<b>Фриз макс:</b> ' + maxFrameMs.toFixed(1) + ' мс (>20мс: ' + freeze20 + ')';
+        freezeEl.className = 'prof-freeze' + (maxFrameMs > 36 ? ' warn' : '');
+      }
+      if (domEl) domEl.innerHTML = '<b>DOM:</b> ' + domNow + ' (старт: ' + domStart + ', пик: ' + domPeak + ')';
+      if (memEl) memEl.innerHTML = '<b>Память:</b> ' + memText();
+      if (scrEl) scrEl.innerHTML = '<b>Экран:</b> ' + (view.innerWidth || 0) + '×' + (view.innerHeight || 0) + ' · DPR: ' + (view.devicePixelRatio || 1);
+      if (logEl) {
+        var tail = events.slice(-4);
+        logEl.textContent = tail.length ? tail.join('\n') : 'лог пуст';
+      }
+    };
+    prof.log = function (text) {
+      events.push(stamp() + ' ' + String(text || ''));
+      if (events.length > 450) events.shift();
+    };
+    prof.mark = function () { return nowMs(); };
+    prof.end = function (name, t0) {
+      var ms = nowMs() - (t0 || 0);
+      var row = fnStats[name];
+      if (!row) {
+        row = emptyFn();
+        fnStats[name] = row;
+      }
+      row.calls += 1;
+      row.totalMs += ms;
+      if (ms > row.maxMs) row.maxMs = ms;
+      row.lastMs = ms;
+    };
+    prof.frame = function (now) {
+      var t = now || nowMs();
+      if (!lastFrameAt) {
+        lastFrameAt = t;
+        return;
+      }
+      var frameMs = t - lastFrameAt;
+      lastFrameAt = t;
+      if (!(frameMs > 0)) return;
+      var fpsNow = 1000 / frameMs;
+      fps = fpsNow;
+      fpsSum += fpsNow;
+      fpsCount += 1;
+      if (fpsNow < fpsMin) fpsMin = fpsNow;
+      if (frameMs > maxFrameMs) maxFrameMs = frameMs;
+      if (frameMs > 20) freeze20 += 1;
+      if (frameMs > 50) freeze50 += 1;
+      if (frameMs > 36) prof.log('ФРИЗ ' + frameMs.toFixed(1) + ' мс (топ: ' + heaviestFn() + ')');
+    };
+    prof.mount = function () {
+      if (profBox || !root.ownerDocument.body) return;
+      var doc = root.ownerDocument;
+      profBox = doc.createElement('div');
+      profBox.className = 'prof-box';
+      profBox.innerHTML = '<div class="prof-head"><span class="prof-title">Профайлер</span><div class="prof-btns"><button type="button" class="dl">⬇ .txt</button><button type="button" class="rst">↺</button><button type="button" class="fold">–</button></div></div><div class="prof-body"><div class="prof-fps"></div><div class="prof-freeze"></div><div class="prof-dom"></div><div class="prof-mem"></div><div class="prof-scr"></div><div class="prof-log"></div></div>';
+      doc.body.appendChild(profBox);
+      countDom();
+      var head = profBox.querySelector('.prof-head');
+      var foldBtn = profBox.querySelector('.fold');
+      var drag = null;
+      profBox.addEventListener('pointerdown', function (event) { event.stopPropagation(); });
+      profBox.querySelector('.dl').addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        saveReport();
+      });
+      profBox.querySelector('.rst').addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        resetProf();
+        paintProf();
+      });
+      foldBtn.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        profFolded = !profFolded;
+        profBox.classList.toggle('folded', profFolded);
+        foldBtn.textContent = profFolded ? '+' : '–';
+        paintProf();
+      });
+      head.addEventListener('pointerdown', function (event) {
+        if (event.target && event.target.closest && event.target.closest('button')) return;
+        event.preventDefault();
+        var box = profBox.getBoundingClientRect();
+        drag = { dx: event.clientX - box.left, dy: event.clientY - box.top };
+        if (head.setPointerCapture) head.setPointerCapture(event.pointerId);
+      });
+      head.addEventListener('pointermove', function (event) {
+        if (!drag) return;
+        var x = event.clientX - drag.dx;
+        var y = event.clientY - drag.dy;
+        var maxX = Math.max(0, (view.innerWidth || 0) - 40);
+        var maxY = Math.max(0, (view.innerHeight || 0) - 24);
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x > maxX) x = maxX;
+        if (y > maxY) y = maxY;
+        profBox.style.left = x + 'px';
+        profBox.style.top = y + 'px';
+      });
+      function endDrag() { drag = null; }
+      head.addEventListener('pointerup', endDrag);
+      head.addEventListener('pointercancel', endDrag);
+      paintProf();
+      view.setInterval(function () {
+        if (!root.isConnected) return;
+        paintProf();
+      }, 400);
+      prof.log('Профайлер включён');
+    };
+    view.addEventListener('error', function (e) {
+      prof.log('ERROR: ' + (e.message || 'script error') + ' (' + (e.filename || '').split('/').pop() + ':' + (e.lineno || 0) + ')');
+    });
+    view.addEventListener('unhandledrejection', function (e) {
+      prof.log('PROMISE ERR: ' + String(e && e.reason || 'rejection'));
+    });
+  }
   view.__layoutTargets = [];
   view.__layoutCanvas = [];
   var layoutEditMode = false;
@@ -1162,6 +1442,7 @@ function playSite(root, site) {
     drumsToggleBtn.addEventListener('click', function () {
       drumsMode = !drumsMode;
       drumsToggleBtn.classList.toggle('on', drumsMode);
+      prof.log('🥁 Барабаны: ' + (drumsMode ? 'вкл' : 'выкл'));
     });
   }
 
@@ -1769,6 +2050,7 @@ function playSite(root, site) {
         voice.on = !voice.on;
         voice.el.volume = voice.on ? 1 : 0;
         button.classList.toggle('off', !voice.on);
+        prof.log('Стем ' + stemTitle(part.id) + ': ' + (voice.on ? 'вкл' : 'выкл'));
       });
       stemRow.appendChild(button);
     });
@@ -1938,6 +2220,7 @@ function playSite(root, site) {
     if (index < 0) index = 0;
     if (index >= tracks.length) index = tracks.length - 1;
     trackIndex = index;
+    prof.log('Трек: ' + ((tracks[index] && tracks[index].name) || ('#' + (index + 1))));
     pauseAll();
     mountTune(tracks[index]);
     try { seekAll(0); } catch (error) {}
@@ -1972,6 +2255,8 @@ function playSite(root, site) {
   }
 
   function setPhase(name) {
+    if (name === 'climb') prof.log('Играть → платформер');
+    else if (name === 'home') prof.log('Стоп → главная');
     root.dataset.phase = name;
     domNaturalDirty = true;
     marquee.textContent = name === 'climb' ? (site.marqueeGame || 'КОТОСТЬ') : (site.marqueeTop || 'ТОП ДОНАТОВ');
@@ -2041,6 +2326,8 @@ function playSite(root, site) {
       event.preventDefault();
       pointerHeld[code] = true;
       refreshHeld();
+      var keyName = code === 'left' ? '◀' : (code === 'right' ? '▶' : (code === 'down' ? '▼' : code));
+      prof.log(keyName + ' (' + (miniOn ? 'мини-игра' : 'платформер') + ')');
     }
     function up() {
       pointerHeld[code] = false;
@@ -5308,6 +5595,7 @@ function playSite(root, site) {
     });
   }
   function closeMini() {
+    if (miniOn) prof.log('Выход из мини-игры');
     miniOn = false;
     miniEnd = 0;
     miniFx = null;
@@ -5332,6 +5620,28 @@ function playSite(root, site) {
     fitMachine();
   }
   function openMini(kind) {
+    var miniNames = {
+      0: '1. Пять ночей с Котостью',
+      5: '2. Снежный забег',
+      6: '3. Кото-Flappy',
+      8: '4. Арканоид с клубком',
+      9: '5. Змейка за рыбкой',
+      10: '6. Тетрис из коробок',
+      13: '7. Пинг-понг с призраком',
+      15: '8. Повтори мелодию',
+      18: '9. Перетягивание каната',
+      19: '10. Дровосек',
+      20: '11. Кото-Pac-Man',
+      21: '12. Паркур по крышам',
+      22: '13. Рыбалка на льду',
+      25: '14. Запри кота',
+      26: '15. Танцпол',
+      27: '16. Сложи рыбок',
+      28: '17. Найди пару',
+      29: '18. Кото-стрелок',
+      31: '19. Поймай Котость'
+    };
+    prof.log('Золотая платформа: ' + (miniNames[kind] || ('игра ' + kind)));
     if (!miniLayer) {
       miniLayer = root.ownerDocument.createElement('div');
       miniLayer.className = 'mini-layer';
@@ -5504,6 +5814,8 @@ function playSite(root, site) {
       miniEnd = 1.65;
       miniResultAge = 0;
       miniSoundDone = true;
+      if (miniWon) prof.log('+1 сердечко ♥');
+      else prof.log('💔 поломка сердечка');
       if (miniWon) {
         var slot = nextHoneycombSlot(canvas, miniHearts);
         var sprite = pickHeartPic();
@@ -5683,10 +5995,13 @@ function playSite(root, site) {
     function tick(now) {
       if (root.dataset.phase !== 'climb') return;
       if (miniOn) {
+        var tMini = prof.mark();
         stepMini(now || 0);
+        prof.end('miniStep', tMini);
         raf = requestAnimationFrame(tick);
         return;
       }
+      var tClimb = prof.mark();
       var wasAir = !grounded;
       var topSpeed = 3.15;
       var side = 0;
@@ -5794,6 +6109,7 @@ function playSite(root, site) {
       cam += (targetCam - cam) * 0.16;
       if (py < cam + 16) respawn();
       paint();
+      prof.end('climbTick', tClimb);
       raf = requestAnimationFrame(tick);
     }
     paint();
@@ -6661,6 +6977,7 @@ function playSite(root, site) {
       tuneStep += 1;
       if (tuneStep === tuneOrder.length) {
         playMeow({ rate: 1, volume: 1 });
+        prof.log('Секретка: мяу');
         tuneStep = 0;
       }
       return;
@@ -7180,6 +7497,7 @@ function playSite(root, site) {
   });
   laserBtn.addEventListener('click', function () {
     laserOn = !laserOn;
+    prof.log('Лазерная указка: ' + (laserOn ? 'вкл' : 'выкл'));
     laserBtn.classList.toggle('on', laserOn);
     board.style.overflowY = laserOn ? 'hidden' : 'auto';
     board.style.touchAction = laserOn ? 'none' : 'pan-y';
@@ -7197,6 +7515,7 @@ function playSite(root, site) {
     event.preventDefault();
     pointerHeld.up = true;
     refreshHeld();
+    prof.log('▲ (' + (miniOn ? 'мини-игра' : 'платформер') + ')');
     maybeShot();
   });
   function releaseUp() {
@@ -7211,6 +7530,7 @@ function playSite(root, site) {
     event.preventDefault();
     pointerHeld.jump = true;
     refreshHeld();
+    prof.log('Прыжок (' + (miniOn ? 'мини-игра' : 'платформер') + ')');
     maybeShot();
   });
   function releaseJump() {
@@ -7227,10 +7547,12 @@ function playSite(root, site) {
     refreshHeld();
   });
   playBtn.addEventListener('click', function () {
+    prof.log('▶ Слушать');
     if (!tuneParts(tracks[trackIndex]).length) return;
     playAll();
   });
   stopBtn.addEventListener('click', function () {
+    prof.log('■ Стоп');
     pauseAll();
     seekAll(0);
     sync(0);
@@ -7305,6 +7627,7 @@ function playSite(root, site) {
   }
   function takeShot() {
     if (shotLock) return;
+    prof.log('Скриншот');
     shotLock = true;
     shutterSound();
     var shot = root.ownerDocument.createElement('canvas');
@@ -7443,18 +7766,34 @@ function playSite(root, site) {
   });
   function mainLoop(now) {
     if (!root.isConnected) return;
+    var t0 = prof.mark();
     skyTick(now);
-    if (!reduced) snowFrame(now);
+    prof.end('skyTick', t0);
+    if (!reduced) {
+      t0 = prof.mark();
+      snowFrame(now);
+      prof.end('snowFrame', t0);
+    }
     if (root.dataset.phase === 'home') {
+      t0 = prof.mark();
       homeFrame(now);
-      if (!reduced) fieldFrame(now);
+      prof.end('homeFrame', t0);
+      if (!reduced) {
+        t0 = prof.mark();
+        fieldFrame(now);
+        prof.end('fieldFrame', t0);
+      }
+      t0 = prof.mark();
       yardTick();
+      prof.end('yardTick', t0);
     }
     if (site.preview && layoutEditMode) layoutFrame();
     if (site.preview && audioInspectLive) postAudioState(false);
+    prof.frame(now);
     view.requestAnimationFrame(mainLoop);
   }
   if (!reduced) fitSnow();
+  prof.mount();
   view.requestAnimationFrame(mainLoop);
 }
 playSite(document.body, SITE);
