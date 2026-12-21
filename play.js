@@ -220,6 +220,10 @@ function playSite(root, site) {
       var frameMs = t - lastFrameAt;
       lastFrameAt = t;
       if (!(frameMs > 0)) return;
+      if (frameMs > 1000) {
+        prof.log('Пауза вкладки (' + (frameMs / 1000).toFixed(1) + ' с)');
+        return;
+      }
       var fpsNow = 1000 / frameMs;
       fps = fpsNow;
       fpsSum += fpsNow;
@@ -1308,6 +1312,7 @@ function playSite(root, site) {
   });
   var trackIndex = 0;
   var shown = -1;
+  var lyricRowNodes = [];
   var held = { left: false, right: false, up: false, down: false, jump: false };
   var keyHeld = { left: false, right: false, up: false, down: false, jump: false };
   var pointerHeld = { left: false, right: false, up: false, down: false, jump: false };
@@ -1733,15 +1738,14 @@ function playSite(root, site) {
   var skyNight = makeSkyLayer('sky-night', site.bg, 'night');
   var skyDay = makeSkyLayer('sky-day', site.bgDay, 'day');
   var skySunset = makeSkyLayer('sky-sunset', site.bgSunset, 'sunset');
-  var starCount = 18 + Math.floor(Math.random() * 16);
-  for (var s = 0; s < starCount; s++) {
-    var star = root.ownerDocument.createElement('i');
-    star.className = 'star';
-    star.style.setProperty('--s', ((1 / 3) + Math.random() * (2 / 3)).toFixed(3));
-    star.style.left = (Math.random() * 94 + 3) + '%';
-    star.style.top = (Math.random() * 34 + 2) + '%';
-    star.appendChild(root.ownerDocument.createElement('b'));
-    sky.appendChild(star);
+  var skyStars = [];
+  for (var s = 0; s < 26; s++) {
+    skyStars.push({
+      x: 0.03 + Math.random() * 0.94,
+      y: 0.02 + Math.random() * 0.34,
+      s: 1 + Math.floor(Math.random() * 3),
+      phase: Math.random() * Math.PI * 2
+    });
   }
   function punchDarkSprite(img) {
     if (!img || img.dataset.cut === '1' || !img.naturalWidth) return;
@@ -1795,6 +1799,9 @@ function playSite(root, site) {
   var skySpringAt = 0;
   var skyClock = 0;
   var skyPaint = 0;
+  var lastNightOp = '';
+  var lastDayOp = '';
+  var lastSunsetOp = '';
   function skySmooth(x, a, b) {
     if (x <= a) return 0;
     if (x >= b) return 1;
@@ -1876,22 +1883,46 @@ function playSite(root, site) {
   }
   function placeSkyBody(el, progress, box, offsetY) {
     if (progress < 0) {
-      el.style.display = 'none';
+      if (el._lastVis !== false) {
+        el._lastVis = false;
+        el.style.display = 'none';
+      }
       return;
     }
     var point = skyArcPoint(progress, box);
-    el.style.display = 'block';
-    el.style.width = box.size + 'px';
-    el.style.height = box.size + 'px';
-    el.style.left = point.left + 'px';
-    el.style.top = (point.top + offsetY) + 'px';
+    if (el._lastVis !== true) {
+      el._lastVis = true;
+      el.style.display = 'block';
+    }
+    var sz = Math.round(box.size);
+    if (el._lastSize !== sz) {
+      el._lastSize = sz;
+      el.style.width = sz + 'px';
+      el.style.height = sz + 'px';
+    }
+    var pos = 'translate3d(' + point.left.toFixed(1) + 'px,' + (point.top + offsetY).toFixed(1) + 'px,0)';
+    if (el._lastPos !== pos) {
+      el._lastPos = pos;
+      el.style.transform = pos;
+    }
   }
   function paintSky() {
     var mix = skyMix(skyTime);
-    skyNight.style.opacity = String(mix.night);
-    skyDay.style.opacity = String(mix.day);
-    skySunset.style.opacity = String(mix.sunset);
-    sky.style.setProperty('--star-a', skyStarAlpha(mix).toFixed(3));
+    var nightOp = mix.night.toFixed(3);
+    var dayOp = mix.day.toFixed(3);
+    var sunsetOp = mix.sunset.toFixed(3);
+    if (nightOp !== lastNightOp) {
+      lastNightOp = nightOp;
+      skyNight.style.opacity = nightOp;
+    }
+    if (dayOp !== lastDayOp) {
+      lastDayOp = dayOp;
+      skyDay.style.opacity = dayOp;
+    }
+    if (sunsetOp !== lastSunsetOp) {
+      lastSunsetOp = sunsetOp;
+      skySunset.style.opacity = sunsetOp;
+    }
     var box = skyBodyBox();
     var hold = skyDrag ? skyDrag.kind : skySpringKind;
     placeSkyBody(sun, skySunProgress(skyTime), box, hold === 'sun' ? skyDragOffsetY : 0);
@@ -1911,6 +1942,7 @@ function playSite(root, site) {
     }
     skyRate += (targetRate - skyRate) * Math.min(1, dt * 1.8);
     if (!skyDrag) skyTime = skyWrap(skyTime + (dt / 120) * skyRate);
+    var springing = !!skySpringAt;
     if (skySpringAt) {
       var u = Math.min(1, (now - skySpringAt) / 350);
       var ease = 1 - Math.pow(1 - u, 3);
@@ -1921,6 +1953,8 @@ function playSite(root, site) {
         skySpringKind = '';
       }
     }
+    if (!skyDrag && !springing && now - skyPaint < 90) return;
+    skyPaint = now;
     paintSky();
   }
   function onSkyDown(event) {
@@ -1994,6 +2028,7 @@ function playSite(root, site) {
   var mates = [];
   var mixCtx = null;
   var trackBpm = { sig: '', offline: 0, offset: 0, live: 0, intervals: [], lastBeatAt: 0, snareCenter: 440 };
+  var bpmCache = {};
   var mixBus = null;
   var masterAnalyser = null;
   var masterFreq = null;
@@ -2165,6 +2200,7 @@ function playSite(root, site) {
     var bottomPad = root.ownerDocument.createElement('div');
     bottomPad.className = 'lyric-pad';
     bookEl.appendChild(topPad);
+    lyricRowNodes = [];
     pages.forEach(function (page) {
       var row = root.ownerDocument.createElement('button');
       row.type = 'button';
@@ -2177,6 +2213,7 @@ function playSite(root, site) {
         sync(page.time);
       });
       bookEl.appendChild(row);
+      lyricRowNodes.push(row);
     });
     bookEl.appendChild(bottomPad);
     shown = -1;
@@ -2186,7 +2223,7 @@ function playSite(root, site) {
     var pages = lyricLines();
     var index = 0;
     for (var i = 0; i < pages.length; i++) if (time + 0.012 >= pages[i].time) index = i;
-    var rows = bookEl.querySelectorAll('.lyric');
+    var rows = lyricRowNodes;
     for (var n = 0; n < rows.length; n++) rows[n].classList.toggle('on', n === index);
     if (rows[index] && index !== shown) {
       var row = rows[index];
@@ -6127,6 +6164,41 @@ function playSite(root, site) {
     var hop = 0;
     var face = 1;
     var laserTouchHold = false;
+    var yardGlyphs = [];
+    var yardGlyphFieldW = 0;
+    var yardGlyphFieldH = 0;
+    var yardGlyphScroll = 0;
+    var lastYardKotLeft = '';
+    var lastYardKotTop = '';
+    var lastYardKotTransform = '';
+    var lastBeamStyle = '';
+    function cacheYardGlyphs() {
+      yardGlyphs = [];
+      var nodes = field.querySelectorAll('.ch');
+      var fieldRect = field.getBoundingClientRect();
+      var sx = field.clientWidth / Math.max(1, fieldRect.width);
+      var sy = field.clientHeight / Math.max(1, fieldRect.height);
+      for (var gi = 0; gi < nodes.length; gi++) {
+        var glyph = nodes[gi];
+        var gr = glyph.getBoundingClientRect();
+        glyph._gx = (gr.left - fieldRect.left) * sx;
+        glyph._gy = (gr.top - fieldRect.top) * sy;
+        glyph._gw = gr.width * sx;
+        glyph._gh = gr.height * sy;
+        yardGlyphs.push(glyph);
+      }
+      yardGlyphFieldW = field.clientWidth;
+      yardGlyphFieldH = field.clientHeight;
+      yardGlyphScroll = board.scrollTop || 0;
+    }
+    function ensureYardGlyphs() {
+      var scrollNow = board.scrollTop || 0;
+      if (!yardGlyphs.length || field.clientWidth !== yardGlyphFieldW || field.clientHeight !== yardGlyphFieldH || scrollNow !== yardGlyphScroll) {
+        cacheYardGlyphs();
+        return;
+      }
+      if (yardGlyphs[0] && yardGlyphs[0]._gw === 0 && field.clientWidth > 0) cacheYardGlyphs();
+    }
     function isTouchLike() { return phoneSimOn || layoutModeNow() === 'mobile' || ('ontouchstart' in view); }
     function aimInside(event) {
       if (!laserOn || root.dataset.phase !== 'home' || !root.contains(field)) return;
@@ -6170,11 +6242,15 @@ function playSite(root, site) {
     }
     function smash(speed) {
       var power = Math.max(0.28, Math.min(1.4, speed / 2.2));
-      var cr = yardKot.getBoundingClientRect();
-      field.querySelectorAll('.ch').forEach(function (glyph) {
-        if (glyph.classList.contains('gone') || glyph.classList.contains('back')) return;
-        var gr = glyph.getBoundingClientRect();
-        if (!(cr.left < gr.right && cr.right > gr.left && cr.top < gr.bottom && cr.bottom > gr.top)) return;
+      ensureYardGlyphs();
+      var kotL = x - 36;
+      var kotT = y - 36 - Math.max(0, Math.sin(hop)) * 5;
+      var kotR = kotL + 72;
+      var kotB = kotT + 72;
+      for (var gi = 0; gi < yardGlyphs.length; gi++) {
+        var glyph = yardGlyphs[gi];
+        if (glyph.classList.contains('gone') || glyph.classList.contains('back')) continue;
+        if (!(kotL < glyph._gx + glyph._gw && kotR > glyph._gx && kotT < glyph._gy + glyph._gh && kotB > glyph._gy)) continue;
         var slot = glyph.parentNode;
         if (slot && slot.classList.contains('slot') && !slot.style.width) {
           slot.style.width = slot.offsetWidth + 'px';
@@ -6189,10 +6265,11 @@ function playSite(root, site) {
         glyph.style.setProperty('--dy', flyY + 'px');
         glyph.style.setProperty('--rot', flyR + 'deg');
         if (!sweepAt) sweepAt = Date.now() + 820;
-      });
+      }
     }
     yardTick = function () {
       if (!root.contains(field) || root.dataset.phase !== 'home') return;
+      ensureYardGlyphs();
       hop += 0.12;
       var lift = Math.sin(hop);
       var prevX = x;
@@ -6213,14 +6290,19 @@ function playSite(root, site) {
         var by = target.y - gy;
         var len = Math.sqrt(bx * bx + by * by) || 1;
         beam.hidden = false;
-        beam.style.left = gx + 'px';
-        beam.style.top = gy + 'px';
-        beam.style.width = len + 'px';
-        beam.style.transform = 'rotate(' + (Math.atan2(by, bx) * 180 / Math.PI) + 'deg)';
+        var beamStyle = gx.toFixed(1) + '|' + gy.toFixed(1) + '|' + len.toFixed(1) + '|' + (Math.atan2(by, bx) * 180 / Math.PI).toFixed(2);
+        if (beamStyle !== lastBeamStyle) {
+          lastBeamStyle = beamStyle;
+          beam.style.left = gx + 'px';
+          beam.style.top = gy + 'px';
+          beam.style.width = len + 'px';
+          beam.style.transform = 'rotate(' + (Math.atan2(by, bx) * 180 / Math.PI) + 'deg)';
+        }
       } else {
         if (site.stand) yardImg.src = site.stand;
         beam.hidden = true;
         dot.hidden = true;
+        lastBeamStyle = '';
         x += vx * (0.7 + Math.max(0, lift) * 0.4);
         y += vyDir;
         if (x < 40 || x > field.clientWidth - 40) vx *= -1;
@@ -6230,12 +6312,25 @@ function playSite(root, site) {
       x = Math.max(28, Math.min((field.clientWidth || 300) - 28, x));
       y = Math.max(70, Math.min((field.clientHeight || 300) - 28, y));
       var moved = Math.sqrt((x - prevX) * (x - prevX) + (y - prevY) * (y - prevY));
-      yardKot.style.left = Math.round(x - 36) + 'px';
-      yardKot.style.top = Math.round(y - 36 - Math.max(0, lift) * 5) + 'px';
-      yardKot.style.transform = 'scaleX(' + (-face) + ')';
+      var kotLeft = Math.round(x - 36) + 'px';
+      var kotTop = Math.round(y - 36 - Math.max(0, lift) * 5) + 'px';
+      var kotTransform = 'scaleX(' + (-face) + ')';
+      if (kotLeft !== lastYardKotLeft) {
+        lastYardKotLeft = kotLeft;
+        yardKot.style.left = kotLeft;
+      }
+      if (kotTop !== lastYardKotTop) {
+        lastYardKotTop = kotTop;
+        yardKot.style.top = kotTop;
+      }
+      if (kotTransform !== lastYardKotTransform) {
+        lastYardKotTransform = kotTransform;
+        yardKot.style.transform = kotTransform;
+      }
       if (moved > 0.2) smash(moved);
       if (sweepAt && Date.now() > sweepAt) {
-        field.querySelectorAll('.ch.gone').forEach(function (glyph) {
+        yardGlyphs.forEach(function (glyph) {
+          if (!glyph.classList.contains('gone')) return;
           glyph.classList.remove('gone');
           glyph.classList.add('back');
           glyph.style.setProperty('--dx', '0px');
@@ -6251,6 +6346,8 @@ function playSite(root, site) {
         sweepAt = 0;
       }
     };
+    cacheYardGlyphs();
+    view.requestAnimationFrame(cacheYardGlyphs);
   }
 
   var picPrev = 0;
@@ -6494,18 +6591,24 @@ function playSite(root, site) {
   }
   function drumFlatness(curr, n, hz0, hz1) {
     var span = drumBinRange(n, hz0, hz1);
-    var arith = 0;
-    var logSum = 0;
+    var sum = 0;
+    var sumSq = 0;
+    var peak = 0;
     var count = 0;
     for (var i = span.i0; i <= span.i1; i++) {
-      var mag = curr[i] > 0.0000001 ? curr[i] : 0.0000001;
-      arith += mag;
-      logSum += Math.log(mag);
+      var mag = curr[i] > 0 ? curr[i] : 0;
+      sum += mag;
+      sumSq += mag * mag;
+      if (mag > peak) peak = mag;
       count += 1;
     }
-    if (!count || arith <= 0) return 0;
-    arith /= count;
-    return Math.exp(logSum / count) / arith;
+    if (!count || sum <= 0) return 0;
+    var mean = sum / count;
+    var rms = Math.sqrt(sumSq / count);
+    if (rms <= 0.0000001) return 0;
+    var byRms = mean / rms;
+    var byPeak = peak > 0.0000001 ? mean / peak : 0;
+    return byRms * byRms * 0.72 + byPeak * 0.28;
   }
   function drumCentroid(curr, n, hz0, hz1) {
     var span = drumBinRange(n, hz0, hz1);
@@ -6755,6 +6858,8 @@ function playSite(root, site) {
       pack.hitImg.className = hitting ? 'hit on' : 'hit';
     }
   }
+  var lastStickLTransform = '';
+  var lastStickRTransform = '';
   function paintDrums(now) {
     paintDrumMode();
     drumEngine(now);
@@ -6763,11 +6868,19 @@ function playSite(root, site) {
     paintDrumPart(drumCymbalPack, drumsDSP.holdCymbal, drumsDSP.levelCymbal);
     if (drumStickL) {
       var leftHit = reduced ? 0 : Math.min(1, drumsDSP.loudSnare * 1.45) * (drumsDSP.holdSnare > 0 ? Math.max(drumsDSP.levelSnare, drumsDSP.holdSnare / 0.095) : 0);
-      drumStickL.style.transform = 'rotate(' + (-38 + leftHit * 56).toFixed(2) + 'deg)';
+      var stickL = 'rotate(' + (-38 + leftHit * 56).toFixed(2) + 'deg)';
+      if (stickL !== lastStickLTransform) {
+        lastStickLTransform = stickL;
+        drumStickL.style.transform = stickL;
+      }
     }
     if (drumStickR) {
       var rightHit = reduced ? 0 : Math.min(1, drumsDSP.loudCymbal * 1.45) * (drumsDSP.holdCymbal > 0 ? Math.max(drumsDSP.levelCymbal, drumsDSP.holdCymbal / 0.12) : 0);
-      drumStickR.style.transform = 'scaleX(-1) rotate(' + (-38 + rightHit * 56).toFixed(2) + 'deg)';
+      var stickR = 'scaleX(-1) rotate(' + (-38 + rightHit * 56).toFixed(2) + 'deg)';
+      if (stickR !== lastStickRTransform) {
+        lastStickRTransform = stickR;
+        drumStickR.style.transform = stickR;
+      }
     }
   }
 
@@ -6806,6 +6919,18 @@ function playSite(root, site) {
     var w = view.innerWidth;
     var h = view.innerHeight;
     ctx.clearRect(0, 0, w, h);
+    var starAlpha = skyStarAlpha(skyMix(skyTime));
+    if (starAlpha > 0.04) {
+      ctx.fillStyle = 'rgba(255,252,246,.92)';
+      for (var starIndex = 0; starIndex < skyStars.length; starIndex++) {
+        var skyStar = skyStars[starIndex];
+        var twinkle = 0.58 + 0.42 * (0.5 + 0.5 * Math.sin(now * 0.0021 + skyStar.phase));
+        ctx.globalAlpha = starAlpha * twinkle;
+        ctx.fillRect(Math.round(skyStar.x * w), Math.round(skyStar.y * h), skyStar.s, skyStar.s);
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (reduced) return;
     ctx.fillStyle = 'rgba(255,255,255,.9)';
     var kick = 0;
     var high = 0;
@@ -6860,7 +6985,6 @@ function playSite(root, site) {
       snowBits.length = Math.max(70, snowBits.length - 2);
     }
     ctx.globalAlpha = 1;
-    sky.style.setProperty('--hit', Math.max(0, Math.min(1, drive)).toFixed(3));
   }
 
   var bits = [];
@@ -7181,10 +7305,24 @@ function playSite(root, site) {
       }
       if (trackBpm.sig !== sig) return;
       trackBpm.snareCenter = snareCenter;
+      if (trackBpm.offline) {
+        bpmCache[sig] = {
+          offline: trackBpm.offline,
+          offset: trackBpm.offset,
+          snareCenter: trackBpm.snareCenter
+        };
+      }
     });
   }
   function analyzeTrackBpm(url, sig) {
     if (!url || !sig) return;
+    if (bpmCache[sig]) {
+      trackBpm.sig = sig;
+      trackBpm.offline = bpmCache[sig].offline;
+      trackBpm.offset = bpmCache[sig].offset;
+      trackBpm.snareCenter = bpmCache[sig].snareCenter;
+      return;
+    }
     trackBpm.sig = sig;
     var Ctx = view.AudioContext || view.webkitAudioContext;
     var Offline = view.OfflineAudioContext || view.webkitOfflineAudioContext;
@@ -7631,8 +7769,8 @@ function playSite(root, site) {
     shotLock = true;
     shutterSound();
     var shot = root.ownerDocument.createElement('canvas');
-    shot.width = 260;
-    shot.height = 340;
+    shot.width = 195;
+    shot.height = 255;
     var g = shot.getContext('2d');
     var w = shot.width;
     var h = shot.height;
@@ -7769,11 +7907,9 @@ function playSite(root, site) {
     var t0 = prof.mark();
     skyTick(now);
     prof.end('skyTick', t0);
-    if (!reduced) {
-      t0 = prof.mark();
-      snowFrame(now);
-      prof.end('snowFrame', t0);
-    }
+    t0 = prof.mark();
+    snowFrame(now);
+    prof.end('snowFrame', t0);
     if (root.dataset.phase === 'home') {
       t0 = prof.mark();
       homeFrame(now);
@@ -7792,7 +7928,7 @@ function playSite(root, site) {
     prof.frame(now);
     view.requestAnimationFrame(mainLoop);
   }
-  if (!reduced) fitSnow();
+  fitSnow();
   prof.mount();
   view.requestAnimationFrame(mainLoop);
 }
