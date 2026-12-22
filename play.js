@@ -164,6 +164,8 @@ function playSite(root, site) {
       }
       view.location.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(text);
     };
+    var lastDomCountAt = 0;
+    var lastDomCount = 0;
     var paintProf = function () {
       if (!profBox) return;
       var fpsNow = avgFps();
@@ -180,15 +182,20 @@ function playSite(root, site) {
       var memEl = profBox.querySelector('.prof-mem');
       var scrEl = profBox.querySelector('.prof-scr');
       var logEl = profBox.querySelector('.prof-log');
-      var domNow = countDom();
-      if (fpsEl) fpsEl.innerHTML = '<b>FPS:</b> ' + fpsNow + ' (мин: ' + minShow + ')';
+      var nowStamp = nowMs();
+      if (!lastDomCountAt || nowStamp - lastDomCountAt >= 2400) {
+        lastDomCount = countDom();
+        lastDomCountAt = nowStamp;
+      }
+      var domNow = lastDomCount;
+      if (fpsEl) fpsEl.textContent = 'FPS: ' + fpsNow + ' (мин: ' + minShow + ')';
       if (freezeEl) {
-        freezeEl.innerHTML = '<b>Фриз макс:</b> ' + maxFrameMs.toFixed(1) + ' мс (>20мс: ' + freeze20 + ')';
+        freezeEl.textContent = 'Фриз макс: ' + maxFrameMs.toFixed(1) + ' мс (>20мс: ' + freeze20 + ')';
         freezeEl.className = 'prof-freeze' + (maxFrameMs > 36 ? ' warn' : '');
       }
-      if (domEl) domEl.innerHTML = '<b>DOM:</b> ' + domNow + ' (старт: ' + domStart + ', пик: ' + domPeak + ')';
-      if (memEl) memEl.innerHTML = '<b>Память:</b> ' + memText();
-      if (scrEl) scrEl.innerHTML = '<b>Экран:</b> ' + (view.innerWidth || 0) + '×' + (view.innerHeight || 0) + ' · DPR: ' + (view.devicePixelRatio || 1);
+      if (domEl) domEl.textContent = 'DOM: ' + domNow + ' (старт: ' + domStart + ', пик: ' + domPeak + ')';
+      if (memEl) memEl.textContent = 'Память: ' + memText();
+      if (scrEl) scrEl.textContent = 'Экран: ' + (view.innerWidth || 0) + '×' + (view.innerHeight || 0) + ' · DPR: ' + (view.devicePixelRatio || 1);
       if (logEl) {
         var tail = events.slice(-4);
         logEl.textContent = tail.length ? tail.join('\n') : 'лог пуст';
@@ -292,7 +299,7 @@ function playSite(root, site) {
       view.setInterval(function () {
         if (!root.isConnected) return;
         paintProf();
-      }, 400);
+      }, 800);
       prof.log('Профайлер включён');
     };
     view.addEventListener('error', function (e) {
@@ -512,6 +519,7 @@ function playSite(root, site) {
     };
   }
   function noteCanvas(id, label, rect, defaultRect, canvas, parent) {
+    if (!layoutEditMode) return;
     noteLayout(id, label, 'canvas', canvasViewRect(canvas, rect), defaultRect, canvas, parent || { x: 0, y: 0, w: canvas.width, h: canvas.height });
   }
   function snapPx(value) {
@@ -732,6 +740,7 @@ function playSite(root, site) {
     el.style.transformOrigin = '50% 50%';
   }
   function noteDom(el, id, label) {
+    if (!layoutEditMode) return;
     if (!el) return;
     var hidden = root.ownerDocument.defaultView.getComputedStyle(el);
     if (hidden && hidden.display === 'none') return;
@@ -1313,6 +1322,8 @@ function playSite(root, site) {
   var trackIndex = 0;
   var shown = -1;
   var lyricRowNodes = [];
+  var lyricTopPad = null;
+  var lyricBottomPad = null;
   var held = { left: false, right: false, up: false, down: false, jump: false };
   var keyHeld = { left: false, right: false, up: false, down: false, jump: false };
   var pointerHeld = { left: false, right: false, up: false, down: false, jump: false };
@@ -1798,7 +1809,6 @@ function playSite(root, site) {
   var skySpringFrom = 0;
   var skySpringAt = 0;
   var skyClock = 0;
-  var skyPaint = 0;
   var lastNightOp = '';
   var lastDayOp = '';
   var lastSunsetOp = '';
@@ -1881,6 +1891,14 @@ function playSite(root, site) {
     if (skyHitBody(moon, x, y)) return moon;
     return null;
   }
+  function sizeSkyBodies() {
+    var box = skyBodyBox();
+    var sz = Math.round(box.size) + 'px';
+    sun.style.width = sz;
+    sun.style.height = sz;
+    moon.style.width = sz;
+    moon.style.height = sz;
+  }
   function placeSkyBody(el, progress, box, offsetY) {
     if (progress < 0) {
       if (el._lastVis !== false) {
@@ -1894,13 +1912,7 @@ function playSite(root, site) {
       el._lastVis = true;
       el.style.display = 'block';
     }
-    var sz = Math.round(box.size);
-    if (el._lastSize !== sz) {
-      el._lastSize = sz;
-      el.style.width = sz + 'px';
-      el.style.height = sz + 'px';
-    }
-    var pos = 'translate3d(' + point.left.toFixed(1) + 'px,' + (point.top + offsetY).toFixed(1) + 'px,0)';
+    var pos = 'translate3d(' + point.left.toFixed(2) + 'px,' + (point.top + offsetY).toFixed(2) + 'px,0)';
     if (el._lastPos !== pos) {
       el._lastPos = pos;
       el.style.transform = pos;
@@ -1942,7 +1954,6 @@ function playSite(root, site) {
     }
     skyRate += (targetRate - skyRate) * Math.min(1, dt * 1.8);
     if (!skyDrag) skyTime = skyWrap(skyTime + (dt / 120) * skyRate);
-    var springing = !!skySpringAt;
     if (skySpringAt) {
       var u = Math.min(1, (now - skySpringAt) / 350);
       var ease = 1 - Math.pow(1 - u, 3);
@@ -1953,8 +1964,6 @@ function playSite(root, site) {
         skySpringKind = '';
       }
     }
-    if (!skyDrag && !springing && now - skyPaint < 90) return;
-    skyPaint = now;
     paintSky();
   }
   function onSkyDown(event) {
@@ -2007,7 +2016,11 @@ function playSite(root, site) {
   root.ownerDocument.addEventListener('pointermove', onSkyMove, true);
   root.ownerDocument.addEventListener('pointerup', onSkyUp, true);
   root.ownerDocument.addEventListener('pointercancel', onSkyUp, true);
-  view.addEventListener('resize', paintSky);
+  view.addEventListener('resize', function () {
+    sizeSkyBodies();
+    paintSky();
+  });
+  sizeSkyBodies();
   paintSky();
   sky.appendChild(canvas);
   sky.appendChild(stage);
@@ -2148,7 +2161,7 @@ function playSite(root, site) {
   }
   function mixPlaying() {
     return voiceList().some(function (voice) {
-      return voice.el && !voice.el.paused && !voice.el.ended;
+      return voice.el && voice.el.readyState >= 2 && !voice.el.paused && !voice.el.ended;
     });
   }
   function seekAll(time) {
@@ -2200,6 +2213,8 @@ function playSite(root, site) {
     var bottomPad = root.ownerDocument.createElement('div');
     bottomPad.className = 'lyric-pad';
     bookEl.appendChild(topPad);
+    lyricTopPad = topPad;
+    lyricBottomPad = bottomPad;
     lyricRowNodes = [];
     pages.forEach(function (page) {
       var row = root.ownerDocument.createElement('button');
@@ -2227,10 +2242,9 @@ function playSite(root, site) {
     for (var n = 0; n < rows.length; n++) rows[n].classList.toggle('on', n === index);
     if (rows[index] && index !== shown) {
       var row = rows[index];
-      var pads = bookEl.querySelectorAll('.lyric-pad');
       var padH = Math.max(0, (bookEl.clientHeight - row.offsetHeight) / 2);
-      if (pads[0]) pads[0].style.height = padH + 'px';
-      if (pads[1]) pads[1].style.height = padH + 'px';
+      if (lyricTopPad) lyricTopPad.style.height = padH + 'px';
+      if (lyricBottomPad) lyricBottomPad.style.height = padH + 'px';
       var top = row.getBoundingClientRect().top - bookEl.getBoundingClientRect().top + bookEl.scrollTop;
       var target = top - (bookEl.clientHeight - row.offsetHeight) / 2;
       bookEl.scrollTo({ top: Math.max(0, target), behavior: motion === 'snap' ? 'auto' : 'smooth' });
@@ -2633,14 +2647,16 @@ function playSite(root, site) {
     var kotCanvas = g && g.canvas;
     if (liveMiniKind > 0 && kotCanvas && kotCanvas.width && kotCanvas.height) {
       var kotId = 'mini.k' + liveMiniKind + '.kot';
-      var kotDef = { x: x / kotCanvas.width, y: y / kotCanvas.height, w: s / kotCanvas.width, h: s / kotCanvas.height };
-      if (hasLayout(kotId)) {
-        var kotBox = layoutPx(kotId, kotDef, kotCanvas.width, kotCanvas.height);
-        x = kotBox.x;
-        y = kotBox.y;
-        s = Math.max(8, kotBox.w);
+      if (hasLayout(kotId) || layoutEditMode) {
+        var kotDef = { x: x / kotCanvas.width, y: y / kotCanvas.height, w: s / kotCanvas.width, h: s / kotCanvas.height };
+        if (hasLayout(kotId)) {
+          var kotBox = layoutPx(kotId, kotDef, kotCanvas.width, kotCanvas.height);
+          x = kotBox.x;
+          y = kotBox.y;
+          s = Math.max(8, kotBox.w);
+        }
+        noteCanvas(kotId, 'Котость', { x: x, y: y, w: s, h: s }, kotDef, kotCanvas);
       }
-      noteCanvas(kotId, 'Котость', { x: x, y: y, w: s, h: s }, kotDef, kotCanvas);
     }
     var lookId = layoutDrawHint || ((liveMiniKind > 0 && kotCanvas) ? ('mini.k' + liveMiniKind + '.kot') : '');
     if (lookId && layoutIsHidden(lookId)) return;
@@ -2779,6 +2795,20 @@ function playSite(root, site) {
         { id: '03', name: 'Левый ход', x: 248, y: 328 },
         { id: '04', name: 'Правый ход', x: 312, y: 328 }
       ];
+      var staticFrames = [];
+      for (var staticIndex = 0; staticIndex < 4; staticIndex++) {
+        var staticCanvas = root.ownerDocument.createElement('canvas');
+        staticCanvas.width = 160;
+        staticCanvas.height = 160;
+        var staticCtx = staticCanvas.getContext('2d');
+        staticCtx.imageSmoothingEnabled = false;
+        for (var staticDot = 0; staticDot < 160; staticDot++) {
+          var staticShade = 40 + Math.floor(Math.random() * 180);
+          staticCtx.fillStyle = 'rgb(' + staticShade + ',' + staticShade + ',' + staticShade + ')';
+          staticCtx.fillRect(Math.random() * 160, Math.random() * 160, 2 + Math.random() * 4, 2);
+        }
+        staticFrames.push(staticCanvas);
+      }
       function switchCam(next) {
         if (next === state.cam) return;
         state.cam = next;
@@ -3227,11 +3257,7 @@ function playSite(root, site) {
         ctx.restore();
       }
       function drawStatic(g, w, h, top) {
-        for (var n = 0; n < 160; n++) {
-          var shade = 40 + Math.floor(Math.random() * 180);
-          g.fillStyle = 'rgb(' + shade + ',' + shade + ',' + shade + ')';
-          g.fillRect(Math.random() * w, top + Math.random() * (h - top - 8), 2 + Math.random() * 4, 2);
-        }
+        g.drawImage(staticFrames[Math.floor(Math.random() * staticFrames.length)], 0, top, w, h - top);
       }
       function drawRoom(g, w, h, cam) {
         g.fillStyle = '#07080c';
@@ -3406,11 +3432,18 @@ function playSite(root, site) {
               g.fillStyle = '#07080c';
               g.fillRect(shape.x - 2, Math.min(shape.leftTop, shape.rightTop) - 2, shape.w + 4, Math.max(shape.leftBot, shape.rightBot) - Math.min(shape.leftTop, shape.rightTop) + 4);
               if (lit && open) {
-                var glow = g.createRadialGradient(faceX, faceY, 6, faceX, faceY + kotS * 0.08, kotS * 0.95);
-                glow.addColorStop(0, 'rgba(255, 226, 170, 0.82)');
-                glow.addColorStop(0.55, 'rgba(232, 176, 96, 0.34)');
-                glow.addColorStop(1, 'rgba(120, 78, 36, 0)');
-                g.fillStyle = glow;
+                var glowKey = faceX + ',' + faceY + ',' + kotS;
+                var glowSlot = left ? 'hallGlowL' : 'hallGlowR';
+                var glowKeySlot = left ? 'hallGlowKeyL' : 'hallGlowKeyR';
+                if (!state[glowSlot] || state[glowKeySlot] !== glowKey) {
+                  var glow = g.createRadialGradient(faceX, faceY, 6, faceX, faceY + kotS * 0.08, kotS * 0.95);
+                  glow.addColorStop(0, 'rgba(255, 226, 170, 0.82)');
+                  glow.addColorStop(0.55, 'rgba(232, 176, 96, 0.34)');
+                  glow.addColorStop(1, 'rgba(120, 78, 36, 0)');
+                  state[glowSlot] = glow;
+                  state[glowKeySlot] = glowKey;
+                }
+                g.fillStyle = state[glowSlot];
                 g.fillRect(shape.x - 2, Math.min(shape.leftTop, shape.rightTop) - 2, shape.w + 4, Math.max(shape.leftBot, shape.rightBot) - Math.min(shape.leftTop, shape.rightTop) + 4);
               }
               if (lit && open && state.pos === 2 && ((left && state.side === 'left') || (!left && state.side === 'right'))) {
@@ -5938,17 +5971,23 @@ function playSite(root, site) {
         event: treat ? drawNextMiniKind() : -1,
         node: null
       };
+      mountPlatNode(plat);
+      plats.push(plat);
+    }
+    function mountPlatNode(plat) {
       var node = root.ownerDocument.createElement('div');
-      node.className = treat ? 'plat treat' : 'plat';
+      node.className = plat.treat ? 'plat treat' : 'plat';
       if (plat.nick) {
         var tag = root.ownerDocument.createElement('b');
         tag.textContent = plat.nick;
         node.appendChild(tag);
       }
-      if (treat) node.appendChild(root.ownerDocument.createElement('i'));
+      if (plat.treat) node.appendChild(root.ownerDocument.createElement('i'));
       world.insertBefore(node, actor);
       plat.node = node;
-      plats.push(plat);
+      plat._lastL = '';
+      plat._lastW = '';
+      plat._lastB = '';
     }
     for (var i = 0; i < 8; i++) addPlat(i);
     var px = plats[0].x + 12;
@@ -5971,6 +6010,15 @@ function playSite(root, site) {
     var best = 0;
     var groundPlat = plats[0];
     var lastSafe = plats[0];
+    var lastStepAt = 0;
+    var stepAcc = 0;
+    var FIXED_MS = 1000 / 60;
+    var lastActorL = '';
+    var lastActorB = '';
+    var lastActorT = '';
+    var lastActorSrc = '';
+    var lastWorldT = '';
+    var lastTally = '';
     tally.textContent = '0';
     function runTreat(plat) {
       openMini(plat.event);
@@ -5980,29 +6028,63 @@ function playSite(root, site) {
       var need = cam + (climb.clientHeight || 400) + 280;
       while (plats[plats.length - 1].y < need) addPlat(plats.length);
       for (var n = 0; n < plats.length; n++) {
-        var hide = plats[n].y < cam - 220;
-        if (plats[n].node) plats[n].node.hidden = hide;
+        if (plats[n].y < cam - 360) {
+          if (plats[n].node) {
+            plats[n].node.remove();
+            plats[n].node = null;
+          }
+        } else if (!plats[n].node) {
+          mountPlatNode(plats[n]);
+        }
       }
     }
     function paint() {
       ensurePlats();
       for (var n = 0; n < plats.length; n++) {
         if (!plats[n].node) continue;
-        plats[n].node.style.left = plats[n].x + 'px';
-        plats[n].node.style.width = plats[n].w + 'px';
-        plats[n].node.style.bottom = (plats[n].y - cam - plats[n].sink) + 'px';
+        var platL = plats[n].x + 'px';
+        var platW = plats[n].w + 'px';
+        var platB = (plats[n].y - cam - plats[n].sink) + 'px';
+        if (plats[n]._lastL !== platL) {
+          plats[n]._lastL = platL;
+          plats[n].node.style.left = platL;
+        }
+        if (plats[n]._lastW !== platW) {
+          plats[n]._lastW = platW;
+          plats[n].node.style.width = platW;
+        }
+        if (plats[n]._lastB !== platB) {
+          plats[n]._lastB = platB;
+          plats[n].node.style.bottom = platB;
+        }
       }
       var aim = Math.max(-1, Math.min(1, vx / 3.15)) * 12;
       lean += (aim - lean) * (burst > 0 ? 0.34 : 0.1);
       if (vx > 0.55) face = 1;
       else if (vx < -0.55) face = -1;
       var stand = grounded && groundPlat ? groundPlat.sink : 0;
-      actor.style.left = Math.round(px) + 'px';
-      actor.style.bottom = Math.round(py - cam - stand) + 'px';
+      var actorL = Math.round(px) + 'px';
+      var actorB = Math.round(py - cam - stand) + 'px';
+      if (lastActorL !== actorL) {
+        lastActorL = actorL;
+        actor.style.left = actorL;
+      }
+      if (lastActorB !== actorB) {
+        lastActorB = actorB;
+        actor.style.bottom = actorB;
+      }
       var sx = (-face) * (1 - stretch * 0.65);
       var sy = 1 + stretch;
-      actor.style.transform = 'scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ') rotate(' + (lean * (-face)).toFixed(2) + 'deg)';
-      actorImg.src = grounded ? (actor.dataset.stand || '') : (actor.dataset.jump || actor.dataset.stand || '');
+      var actorT = 'scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ') rotate(' + (lean * (-face)).toFixed(2) + 'deg)';
+      if (lastActorT !== actorT) {
+        lastActorT = actorT;
+        actor.style.transform = actorT;
+      }
+      var actorSrc = grounded ? (actor.dataset.stand || '') : (actor.dataset.jump || actor.dataset.stand || '');
+      if (lastActorSrc !== actorSrc) {
+        lastActorSrc = actorSrc;
+        actorImg.src = actorSrc;
+      }
       camX += (-vx * 3.5 - camX) * 0.1;
       var shakeX = 0;
       var shakeY = 0;
@@ -6010,8 +6092,16 @@ function playSite(root, site) {
         shakeY = 3;
         landShake -= 1;
       }
-      world.style.transform = 'translate(' + Math.round(camX + shakeX) + 'px,' + Math.round(shakeY) + 'px)';
-      tally.textContent = String(score);
+      var worldT = 'translate(' + Math.round(camX + shakeX) + 'px,' + Math.round(shakeY) + 'px)';
+      if (lastWorldT !== worldT) {
+        lastWorldT = worldT;
+        world.style.transform = worldT;
+      }
+      var tallyText = String(score);
+      if (lastTally !== tallyText) {
+        lastTally = tallyText;
+        tally.textContent = tallyText;
+      }
       // Снимок берёт уже посчитанные полки и Котость, без повторной сборки экрана.
       climbView = { px: px, py: py, cam: cam, face: face, score: score, plats: plats };
     }
@@ -6031,14 +6121,29 @@ function playSite(root, site) {
     }
     function tick(now) {
       if (root.dataset.phase !== 'climb') return;
+      if (!now || root.ownerDocument.hidden) {
+        lastStepAt = 0;
+        stepAcc = 0;
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      if (!lastStepAt) lastStepAt = now;
+      var elapsed = Math.min(80, Math.max(0, now - lastStepAt));
+      lastStepAt = now;
+      stepAcc += elapsed;
       if (miniOn) {
+        stepAcc = 0;
         var tMini = prof.mark();
-        stepMini(now || 0);
+        stepMini(now);
         prof.end('miniStep', tMini);
         raf = requestAnimationFrame(tick);
         return;
       }
       var tClimb = prof.mark();
+      var steps = 0;
+      while (stepAcc >= FIXED_MS && steps < 4) {
+        stepAcc -= FIXED_MS;
+        steps += 1;
       var wasAir = !grounded;
       var topSpeed = 3.15;
       var side = 0;
@@ -6145,6 +6250,8 @@ function playSite(root, site) {
       var targetCam = Math.max(cam, py - 155);
       cam += (targetCam - cam) * 0.16;
       if (py < cam + 16) respawn();
+        if (miniOn) break;
+      }
       paint();
       prof.end('climbTick', tClimb);
       raf = requestAnimationFrame(tick);
@@ -6476,14 +6583,19 @@ function playSite(root, site) {
   }
   var kickFloor = 0;
   var snareFloor = 0;
+  var bassFrameNow = -1;
+  var bassFramePack = { kick: 0, body: 0, high: 0 };
+  var frameNow = 0;
   function bassPack() {
+    if (frameNow && bassFrameNow === frameNow) return bassFramePack;
     var drums = null;
     if (lead.id === 'drums' && lead.on) drums = lead;
     for (var i = 0; i < mates.length; i++) if (mates[i].id === 'drums' && mates[i].on) drums = mates[i];
     if (drums && drums.el && !drums.el.ended) {
-      return { kick: hzLevel(drums, 35, 160), body: hzLevel(drums, 140, 300), high: hzLevel(drums, 1800, 9000) };
-    }
-    if (lead.id === 'song' && lead.on && lead.analyser) {
+      bassFramePack.kick = hzLevel(drums, 35, 160);
+      bassFramePack.body = hzLevel(drums, 140, 300);
+      bassFramePack.high = hzLevel(drums, 1800, 9000);
+    } else if (lead.id === 'song' && lead.on && lead.analyser) {
       var kickBand = hzLevel(lead, 40, 110);
       var snare = hzLevel(lead, 180, 420);
       var crack = hzLevel(lead, 2000, 5200);
@@ -6492,9 +6604,16 @@ function playSite(root, site) {
       var kickHit = Math.max(0, kickBand - kickFloor);
       var snareHit = Math.max(0, snare - snareFloor);
       var kick = Math.min(1, kickHit * 3.4 + snareHit * 1.5 + crack * 0.25);
-      return { kick: kick, body: kickBand, high: crack };
+      bassFramePack.kick = kick;
+      bassFramePack.body = kickBand;
+      bassFramePack.high = crack;
+    } else {
+      bassFramePack.kick = 0;
+      bassFramePack.body = 0;
+      bassFramePack.high = 0;
     }
-    return { kick: 0, body: 0, high: 0 };
+    bassFrameNow = frameNow;
+    return bassFramePack;
   }
 
   var drumsDSP = {
@@ -6529,8 +6648,10 @@ function playSite(root, site) {
     hitAtKick: 0,
     hitAtSnare: 0,
     hitAtCymbal: 0,
-    lastAt: 0
+    lastAt: 0,
+    bands: null
   };
+  var peakStatsOut = { count: 0, burst: 0, promSum: 0 };
   var drumsMasterTap = { analyser: null, data: null };
   function drumsStem() {
     if (lead.id === 'drums') return lead;
@@ -6554,12 +6675,67 @@ function playSite(root, site) {
     if (lead.analyser) return lead;
     return null;
   }
-  function drumBinRange(n, hz0, hz1) {
+  function fillDrumSpan(span, n, hz0, hz1) {
     var nyquist = mixCtx.sampleRate / 2;
     var i0 = Math.max(1, Math.floor(hz0 / nyquist * n));
     var i1 = Math.min(n - 1, Math.ceil(hz1 / nyquist * n));
     if (i1 < i0) i1 = i0;
-    return { i0: i0, i1: i1 };
+    span.i0 = i0;
+    span.i1 = i1;
+  }
+  function ensureDrumBands(n) {
+    var sr = mixCtx.sampleRate;
+    var bands = drumsDSP.bands;
+    if (!bands || bands.n !== n || bands.sampleRate !== sr) {
+      bands = drumsDSP.bands = {
+        n: n,
+        sampleRate: sr,
+        low: { i0: 0, i1: 0 },
+        click: { i0: 0, i1: 0 },
+        mid: { i0: 0, i1: 0 },
+        noise: { i0: 0, i1: 0 },
+        cym: { i0: 0, i1: 0 },
+        lowMid: { i0: 0, i1: 0 },
+        flat: { i0: 0, i1: 0 },
+        centroid: { i0: 0, i1: 0 },
+        fluxMid: { i0: 0, i1: 0 },
+        total: { i0: 0, i1: 0 },
+        snare: { i0: 0, i1: 0 },
+        snareKey: ''
+      };
+      fillDrumSpan(bands.low, n, 38, 110);
+      fillDrumSpan(bands.click, n, 2400, 4500);
+      fillDrumSpan(bands.mid, n, 350, 2600);
+      fillDrumSpan(bands.noise, n, 1200, 2600);
+      fillDrumSpan(bands.cym, n, 7600, 18500);
+      fillDrumSpan(bands.lowMid, n, 250, 600);
+      fillDrumSpan(bands.flat, n, 900, 2600);
+      fillDrumSpan(bands.centroid, n, 700, 2600);
+      fillDrumSpan(bands.fluxMid, n, 350, 2400);
+      fillDrumSpan(bands.total, n, 40, 18500);
+    }
+    var snareLo = Math.max(320, (trackBpm.snareCenter || 440) - 110);
+    var snareHi = (trackBpm.snareCenter || 440) + 160;
+    var snareKey = snareLo + ':' + snareHi;
+    if (bands.snareKey !== snareKey) {
+      bands.snareKey = snareKey;
+      fillDrumSpan(bands.snare, n, snareLo, snareHi);
+    }
+  }
+  function drumBinRange(n, hz0, hz1) {
+    ensureDrumBands(n);
+    var bands = drumsDSP.bands;
+    if (hz0 === 38 && hz1 === 110) return bands.low;
+    if (hz0 === 2400 && hz1 === 4500) return bands.click;
+    if (hz0 === 350 && hz1 === 2600) return bands.mid;
+    if (hz0 === 1200 && hz1 === 2600) return bands.noise;
+    if (hz0 === 7600 && hz1 === 18500) return bands.cym;
+    if (hz0 === 250 && hz1 === 600) return bands.lowMid;
+    if (hz0 === 900 && hz1 === 2600) return bands.flat;
+    if (hz0 === 700 && hz1 === 2600) return bands.centroid;
+    if (hz0 === 350 && hz1 === 2400) return bands.fluxMid;
+    if (hz0 === 40 && hz1 === 18500) return bands.total;
+    return bands.snare;
   }
   function drumFluxBand(curr, prev, n, hz0, hz1) {
     var span = drumBinRange(n, hz0, hz1);
@@ -6656,9 +6832,13 @@ function playSite(root, site) {
         }
       }
     }
-    return { count: count, burst: burst, promSum: promSum };
+    peakStatsOut.count = count;
+    peakStatsOut.burst = burst;
+    peakStatsOut.promSum = promSum;
+    return peakStatsOut;
   }
   function drumEngine(now) {
+    if (drumsDSP.lastAt && now - drumsDSP.lastAt < 32) return;
     var dt = drumsDSP.lastAt ? Math.min(0.05, (now - drumsDSP.lastAt) / 1000) : 0.016;
     drumsDSP.lastAt = now;
     drumsDSP.coolKick = Math.max(0, drumsDSP.coolKick - dt);
@@ -6727,6 +6907,7 @@ function playSite(root, site) {
       drumsDSP.prevBins = null;
       drumsDSP.binCount = n;
     }
+    ensureDrumBands(n);
     analyser.getByteFrequencyData(voice.data);
     var i;
     for (i = 0; i < n; i++) drumsDSP.currBins[i] = voice.data[i] / 255;
@@ -6862,6 +7043,35 @@ function playSite(root, site) {
   var lastStickRTransform = '';
   function paintDrums(now) {
     paintDrumMode();
+    if (!drumsMode) {
+      drumsDSP.holdKick = 0;
+      drumsDSP.holdSnare = 0;
+      drumsDSP.holdCymbal = 0;
+      drumsDSP.levelKick = 0;
+      drumsDSP.levelSnare = 0;
+      drumsDSP.levelCymbal = 0;
+      drumsDSP.loudKick = 0;
+      drumsDSP.loudSnare = 0;
+      drumsDSP.loudCymbal = 0;
+      paintDrumPart(drumKickPack, 0, 0);
+      paintDrumPart(drumSnarePack, 0, 0);
+      paintDrumPart(drumCymbalPack, 0, 0);
+      if (drumStickL) {
+        var restL = 'rotate(-38deg)';
+        if (restL !== lastStickLTransform) {
+          lastStickLTransform = restL;
+          drumStickL.style.transform = restL;
+        }
+      }
+      if (drumStickR) {
+        var restR = 'scaleX(-1) rotate(-38deg)';
+        if (restR !== lastStickRTransform) {
+          lastStickRTransform = restR;
+          drumStickR.style.transform = restR;
+        }
+      }
+      return;
+    }
     drumEngine(now);
     paintDrumPart(drumKickPack, drumsDSP.holdKick, drumsDSP.levelKick);
     paintDrumPart(drumSnarePack, drumsDSP.holdSnare, drumsDSP.levelSnare);
@@ -6896,7 +7106,40 @@ function playSite(root, site) {
       kind: Math.floor(Math.random() * 4)
     };
   }
-  for (var f = 0; f < 70; f++) snowBits.push(makeFlake(false));
+  function makeFlakeSprite(kind) {
+    var sprite = root.ownerDocument.createElement('canvas');
+    sprite.width = 8;
+    sprite.height = 8;
+    var spriteCtx = sprite.getContext('2d');
+    spriteCtx.imageSmoothingEnabled = false;
+    spriteCtx.fillStyle = 'rgba(255,255,255,.9)';
+    var sz = 2;
+    var px = 2;
+    var py = 2;
+    if (kind === 1) {
+      spriteCtx.fillRect(px, py, sz, sz);
+      spriteCtx.fillRect(px - sz, py, sz, sz);
+      spriteCtx.fillRect(px + sz, py, sz, sz);
+      spriteCtx.fillRect(px, py - sz, sz, sz);
+      spriteCtx.fillRect(px, py + sz, sz, sz);
+    } else if (kind === 2) {
+      spriteCtx.fillRect(px, py, sz, sz);
+      spriteCtx.fillRect(px + sz, py + sz, sz, sz);
+      spriteCtx.fillRect(px - sz, py - sz, sz, sz);
+    } else if (kind === 3) {
+      spriteCtx.fillRect(px, py, sz + 1, sz);
+      spriteCtx.fillRect(px + 1, py + sz, sz, sz);
+    }
+    return sprite;
+  }
+  var flakeSprites = [];
+  flakeSprites[1] = makeFlakeSprite(1);
+  flakeSprites[2] = makeFlakeSprite(2);
+  flakeSprites[3] = makeFlakeSprite(3);
+  var mobileScreen = (view.innerWidth || 0) <= 640;
+  var baseFlakes = mobileScreen ? 42 : 65;
+  var maxFlakes = mobileScreen ? 84 : 130;
+  for (var f = 0; f < baseFlakes; f++) snowBits.push(makeFlake(false));
   var lastSnowW = 0;
   var lastSnowH = 0;
   var lastSnowAt = 0;
@@ -6932,6 +7175,9 @@ function playSite(root, site) {
     }
     if (reduced) return;
     ctx.fillStyle = 'rgba(255,255,255,.9)';
+    mobileScreen = (view.innerWidth || 0) <= 640;
+    baseFlakes = mobileScreen ? 42 : 65;
+    maxFlakes = mobileScreen ? 84 : 130;
     var kick = 0;
     var high = 0;
     if (mixPlaying()) {
@@ -6941,9 +7187,12 @@ function playSite(root, site) {
       var rise = kick - prevKick;
       if (rise < 0.015) rise = 0;
       prevKick = kick;
-      if (rise > 0.04 && snowBits.length < 190) {
+      if (rise > 0.04 && snowBits.length < maxFlakes) {
         var burst = 4 + Math.round(rise * 16);
-        for (var born = 0; born < burst; born++) snowBits.push(makeFlake(true));
+        for (var born = 0; born < burst; born++) {
+          if (snowBits.length >= maxFlakes) break;
+          snowBits.push(makeFlake(true));
+        }
       }
       var amp = rise * (0.78 / (rise + 0.045));
       var shownHit = kick + amp;
@@ -6956,6 +7205,7 @@ function playSite(root, site) {
     }
     var speedMul = 1 + drive * 7;
     ctx.globalAlpha = 0.7 + Math.min(1, drive) * 0.3;
+    ctx.beginPath();
     for (var flakeIndex = 0; flakeIndex < snowBits.length; flakeIndex++) {
       var flake = snowBits[flakeIndex];
       flake.y += flake.v * 0.0035 * speedMul + drive * 0.009;
@@ -6966,23 +7216,13 @@ function playSite(root, site) {
       var px = Math.round(flake.x * w);
       var py = Math.round(flake.y * h);
       var sz = flake.s;
-      if (flake.kind === 1) {
-        ctx.fillRect(px, py, sz, sz);
-        ctx.fillRect(px - sz, py, sz, sz);
-        ctx.fillRect(px + sz, py, sz, sz);
-        ctx.fillRect(px, py - sz, sz, sz);
-        ctx.fillRect(px, py + sz, sz, sz);
-      } else if (flake.kind === 2) {
-        ctx.fillRect(px, py, sz, sz);
-        ctx.fillRect(px + sz, py + sz, sz, sz);
-        ctx.fillRect(px - sz, py - sz, sz, sz);
-      } else if (flake.kind === 3) {
-        ctx.fillRect(px, py, sz + 1, sz);
-        ctx.fillRect(px + 1, py + sz, sz, sz);
-      } else ctx.fillRect(px, py, sz, sz);
+      if (flake.kind === 1 || flake.kind === 2 || flake.kind === 3) {
+        ctx.drawImage(flakeSprites[flake.kind], px - 2, py - 2);
+      } else ctx.rect(px, py, sz, sz);
     }
-    if ((!mixPlaying() || drive < 0.08) && snowBits.length > 70) {
-      snowBits.length = Math.max(70, snowBits.length - 2);
+    ctx.fill();
+    if ((!mixPlaying() || drive < 0.08) && snowBits.length > baseFlakes) {
+      snowBits.length = Math.max(baseFlakes, snowBits.length - 2);
     }
     ctx.globalAlpha = 1;
   }
@@ -7611,24 +7851,27 @@ function playSite(root, site) {
 
   pickBtn.addEventListener('click', function () { paintSheet(); sheet.classList.add('show'); });
   localBtn.addEventListener('click', function () { localFile.click(); });
+  var prevLocalBlobUrl = '';
   localFile.addEventListener('change', function () {
     var file = localFile.files && localFile.files[0];
     localFile.value = '';
     if (!file) return;
-    var reader = new FileReader();
-    reader.onload = function () {
-      tracks = tracks.filter(function (item) { return !item.local; });
-      tracks.push({
-        id: 'local',
-        name: String(file.name || 'Свой трек').replace(/\.[^.]+$/, ''),
-        song: String(reader.result || ''),
-        vocal: '', inst: '', drums: '',
-        pages: [{ time: 0, text: 'Свой трек' }],
-        local: true
-      });
-      chooseTrack(tracks.length - 1);
-    };
-    reader.readAsDataURL(file);
+    var urlApi = view.URL || view.webkitURL;
+    var blobUrl = urlApi.createObjectURL(file);
+    tracks = tracks.filter(function (item) { return !item.local; });
+    tracks.push({
+      id: 'local',
+      name: String(file.name || 'Свой трек').replace(/\.[^.]+$/, ''),
+      song: blobUrl,
+      vocal: '', inst: '', drums: '',
+      pages: [{ time: 0, text: 'Свой трек' }],
+      local: true
+    });
+    chooseTrack(tracks.length - 1);
+    if (prevLocalBlobUrl) {
+      try { urlApi.revokeObjectURL(prevLocalBlobUrl); } catch (err) {}
+    }
+    prevLocalBlobUrl = blobUrl;
   });
   sheet.addEventListener('click', function (event) {
     if (event.target === sheet) sheet.classList.remove('show');
@@ -7902,8 +8145,21 @@ function playSite(root, site) {
     domNaturalDirty = true;
     paintDomLayout();
   });
+  root.ownerDocument.addEventListener('visibilitychange', function () {
+    if (root.ownerDocument.hidden) {
+      skyClock = 0;
+      lastSnowAt = 0;
+      lastFieldAt = 0;
+      drumsDSP.lastAt = 0;
+    }
+  });
   function mainLoop(now) {
     if (!root.isConnected) return;
+    frameNow = now;
+    if (root.ownerDocument.hidden) {
+      view.requestAnimationFrame(mainLoop);
+      return;
+    }
     var t0 = prof.mark();
     skyTick(now);
     prof.end('skyTick', t0);
