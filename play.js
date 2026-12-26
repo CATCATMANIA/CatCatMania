@@ -1469,11 +1469,25 @@ function playSite(root, site) {
   var playBtn = root.ownerDocument.createElement('button');
   playBtn.type = 'button';
   playBtn.className = 'key';
-  playBtn.textContent = site.listenLabel || '▶ Слушать';
+  var listenText = site.listenLabel || '▶ Слушать';
+  if (listenText.indexOf('▶') === 0) {
+    var playIco = root.ownerDocument.createElement('i');
+    playIco.className = 'px-ico';
+    playIco.innerHTML = pixelSvg('play');
+    playBtn.appendChild(playIco);
+    playBtn.appendChild(root.ownerDocument.createTextNode(listenText.replace(/^▶\s*/, '')));
+  } else playBtn.textContent = listenText;
   var stopBtn = root.ownerDocument.createElement('button');
   stopBtn.type = 'button';
   stopBtn.className = 'key';
-  stopBtn.textContent = site.stopTrackLabel || '■ Стоп';
+  var stopText = site.stopTrackLabel || '■ Стоп';
+  if (stopText.indexOf('■') === 0) {
+    var stopIco = root.ownerDocument.createElement('i');
+    stopIco.className = 'px-ico';
+    stopIco.innerHTML = pixelSvg('stop');
+    stopBtn.appendChild(stopIco);
+    stopBtn.appendChild(root.ownerDocument.createTextNode(stopText.replace(/^■\s*/, '')));
+  } else stopBtn.textContent = stopText;
   var range = root.ownerDocument.createElement('input');
   range.className = 'bar';
   range.type = 'range';
@@ -1638,10 +1652,18 @@ function playSite(root, site) {
   deck.className = 'deck';
   var pad = root.ownerDocument.createElement('div');
   pad.className = 'pad';
+  function pixelSvg(kind) {
+    if (kind === 'left') return '<svg viewBox="0 0 5 7" fill="currentColor" shape-rendering="crispEdges"><rect x="3" y="0" width="1" height="7"/><rect x="2" y="1" width="1" height="5"/><rect x="1" y="2" width="1" height="3"/><rect x="0" y="3" width="1" height="1"/></svg>';
+    if (kind === 'right') return '<svg viewBox="0 0 5 7" fill="currentColor" shape-rendering="crispEdges"><rect x="1" y="0" width="1" height="7"/><rect x="2" y="1" width="1" height="5"/><rect x="3" y="2" width="1" height="3"/><rect x="4" y="3" width="1" height="1"/></svg>';
+    if (kind === 'up') return '<svg viewBox="0 0 7 5" fill="currentColor" shape-rendering="crispEdges"><rect x="0" y="3" width="7" height="1"/><rect x="1" y="2" width="5" height="1"/><rect x="2" y="1" width="3" height="1"/><rect x="3" y="0" width="1" height="1"/></svg>';
+    if (kind === 'down') return '<svg viewBox="0 0 7 5" fill="currentColor" shape-rendering="crispEdges"><rect x="0" y="1" width="7" height="1"/><rect x="1" y="2" width="5" height="1"/><rect x="2" y="3" width="3" height="1"/><rect x="3" y="4" width="1" height="1"/></svg>';
+    if (kind === 'play') return '<svg viewBox="0 0 5 7" fill="currentColor" shape-rendering="crispEdges"><rect x="0" y="0" width="1" height="7"/><rect x="1" y="1" width="1" height="5"/><rect x="2" y="2" width="1" height="3"/><rect x="3" y="3" width="1" height="1"/></svg>';
+    return '<svg viewBox="0 0 6 6" fill="currentColor" shape-rendering="crispEdges"><rect x="0" y="0" width="6" height="6"/></svg>';
+  }
   function pixelArrow(dir) {
     var mark = root.ownerDocument.createElement('i');
     mark.className = 'px-arrow';
-    mark.textContent = dir === 'left' ? '◀' : (dir === 'right' ? '▶' : (dir === 'down' ? '▼' : '▲'));
+    mark.innerHTML = pixelSvg(dir === 'left' ? 'left' : (dir === 'right' ? 'right' : (dir === 'down' ? 'down' : 'up')));
     return mark;
   }
   var upBtn = root.ownerDocument.createElement('button');
@@ -2033,6 +2055,19 @@ function playSite(root, site) {
   sky.addEventListener('dragstart', function (event) {
     event.preventDefault();
   });
+
+  var zoomDoc = root.ownerDocument;
+  var lastTapAt = 0;
+  zoomDoc.addEventListener('dblclick', function (e) { e.preventDefault(); }, { passive: false });
+  zoomDoc.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
+  zoomDoc.addEventListener('gesturechange', function (e) { e.preventDefault(); }, { passive: false });
+  zoomDoc.addEventListener('touchend', function (e) {
+    var tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    var now = Date.now();
+    if (now - lastTapAt <= 320) e.preventDefault();
+    lastTapAt = now;
+  }, { passive: false });
 
   var audio = root.ownerDocument.createElement('audio');
   audio.preload = 'auto';
@@ -7139,7 +7174,9 @@ function playSite(root, site) {
   var mobileScreen = (view.innerWidth || 0) <= 640;
   var baseFlakes = mobileScreen ? 42 : 65;
   var maxFlakes = mobileScreen ? 84 : 130;
-  for (var f = 0; f < baseFlakes; f++) snowBits.push(makeFlake(false));
+  var poolLimit = 130;
+  var activeFlakes = baseFlakes;
+  for (var f = 0; f < poolLimit; f++) snowBits.push(makeFlake(false));
   var lastSnowW = 0;
   var lastSnowH = 0;
   var lastSnowAt = 0;
@@ -7178,6 +7215,7 @@ function playSite(root, site) {
     mobileScreen = (view.innerWidth || 0) <= 640;
     baseFlakes = mobileScreen ? 42 : 65;
     maxFlakes = mobileScreen ? 84 : 130;
+    if (activeFlakes > maxFlakes) activeFlakes = maxFlakes;
     var kick = 0;
     var high = 0;
     if (mixPlaying()) {
@@ -7187,12 +7225,14 @@ function playSite(root, site) {
       var rise = kick - prevKick;
       if (rise < 0.015) rise = 0;
       prevKick = kick;
-      if (rise > 0.04 && snowBits.length < maxFlakes) {
+      if (rise > 0.04 && activeFlakes < maxFlakes) {
         var burst = 4 + Math.round(rise * 16);
-        for (var born = 0; born < burst; born++) {
-          if (snowBits.length >= maxFlakes) break;
-          snowBits.push(makeFlake(true));
+        var nextActive = Math.min(maxFlakes, activeFlakes + burst);
+        for (var born = activeFlakes; born < nextActive; born++) {
+          snowBits[born].x = Math.random();
+          snowBits[born].y = -Math.random() * 0.18;
         }
+        activeFlakes = nextActive;
       }
       var amp = rise * (0.78 / (rise + 0.045));
       var shownHit = kick + amp;
@@ -7206,7 +7246,7 @@ function playSite(root, site) {
     var speedMul = 1 + drive * 7;
     ctx.globalAlpha = 0.7 + Math.min(1, drive) * 0.3;
     ctx.beginPath();
-    for (var flakeIndex = 0; flakeIndex < snowBits.length; flakeIndex++) {
+    for (var flakeIndex = 0; flakeIndex < activeFlakes; flakeIndex++) {
       var flake = snowBits[flakeIndex];
       flake.y += flake.v * 0.0035 * speedMul + drive * 0.009;
       flake.x += Math.sin(flake.y * 9 + flake.drift) * (0.0008 + drive * 0.008 + high * 0.003);
@@ -7221,8 +7261,8 @@ function playSite(root, site) {
       } else ctx.rect(px, py, sz, sz);
     }
     ctx.fill();
-    if ((!mixPlaying() || drive < 0.08) && snowBits.length > baseFlakes) {
-      snowBits.length = Math.max(baseFlakes, snowBits.length - 2);
+    if ((!mixPlaying() || drive < 0.08) && activeFlakes > baseFlakes) {
+      activeFlakes = Math.max(baseFlakes, activeFlakes - 2);
     }
     ctx.globalAlpha = 1;
   }
@@ -7280,26 +7320,39 @@ function playSite(root, site) {
         bit.y = -8;
         bit.x = Math.random() * w;
       }
-      var px = Math.round(bit.x + Math.sin(bit.phase) * bit.sway);
-      var py = Math.round(bit.y);
-      if (bit.kind === 1) {
-        fieldCtx.globalAlpha = 0.95;
-        fieldCtx.fillStyle = '#ffffff';
-        fieldCtx.fillRect(px, py, 1, 1);
-      } else if (bit.kind === 2) {
-        fieldCtx.globalAlpha = 0.92;
-        fieldCtx.fillStyle = '#ffffff';
-        fieldCtx.fillRect(px, py, 2, 2);
-        fieldCtx.fillRect(px - 2, py, 2, 2);
-        fieldCtx.fillRect(px + 2, py, 2, 2);
-        fieldCtx.fillRect(px, py - 2, 2, 2);
-        fieldCtx.fillRect(px, py + 2, 2, 2);
-      } else {
-        fieldCtx.globalAlpha = 0.35;
-        fieldCtx.fillStyle = '#d5e6ff';
-        fieldCtx.fillRect(px, py, 3, 3);
-      }
+      bit._px = Math.round(bit.x + Math.sin(bit.phase) * bit.sway);
+      bit._py = Math.round(bit.y);
     }
+    fieldCtx.globalAlpha = 0.95;
+    fieldCtx.fillStyle = '#ffffff';
+    fieldCtx.beginPath();
+    for (var k1 = 0; k1 < bits.length; k1++) {
+      if (bits[k1].kind !== 1) continue;
+      fieldCtx.rect(bits[k1]._px, bits[k1]._py, 1, 1);
+    }
+    fieldCtx.fill();
+    fieldCtx.globalAlpha = 0.92;
+    fieldCtx.fillStyle = '#ffffff';
+    fieldCtx.beginPath();
+    for (var k2 = 0; k2 < bits.length; k2++) {
+      if (bits[k2].kind !== 2) continue;
+      var px2 = bits[k2]._px;
+      var py2 = bits[k2]._py;
+      fieldCtx.rect(px2, py2, 2, 2);
+      fieldCtx.rect(px2 - 2, py2, 2, 2);
+      fieldCtx.rect(px2 + 2, py2, 2, 2);
+      fieldCtx.rect(px2, py2 - 2, 2, 2);
+      fieldCtx.rect(px2, py2 + 2, 2, 2);
+    }
+    fieldCtx.fill();
+    fieldCtx.globalAlpha = 0.35;
+    fieldCtx.fillStyle = '#d5e6ff';
+    fieldCtx.beginPath();
+    for (var k3 = 0; k3 < bits.length; k3++) {
+      if (bits[k3].kind !== 3) continue;
+      fieldCtx.rect(bits[k3]._px, bits[k3]._py, 3, 3);
+    }
+    fieldCtx.fill();
     fieldCtx.globalAlpha = 1;
   }
 
